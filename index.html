@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>实时流式 AI 聊天系统</title>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            font-family: 'Microsoft YaHei', sans-serif;
+            background: #121212;
+            color: #fff;
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+        }
+        /* 顶部多会话标签栏 */
+        .tabs {
+            display: flex;
+            background: #1e1e1e;
+            border-bottom: 1px solid #333;
+            padding: 8px 15px;
+            gap: 10px;
+            align-items: center;
+        }
+        .tab {
+            padding: 6px 14px;
+            background: #2a2a2a;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        .tab.active {
+            background: #0078d7;
+            color: #fff;
+            font-weight: bold;
+        }
+        .new-tab-btn {
+            background: transparent;
+            border: 1px dashed #666;
+            color: #aaa;
+            padding: 5px 12px;
+            border-radius: 6px;
+            cursor: pointer;
+        }
+        /* 聊天滚动区 */
+        .chat-box {
+            flex: 1;
+            overflow-y: auto;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+        .message {
+            max-width: 75%;
+            padding: 10px 15px;
+            border-radius: 12px;
+            line-height: 1.5;
+            word-wrap: break-word;
+            position: relative;
+        }
+        .user {
+            align-self: flex-end;
+            background: #0078d7;
+            color: #fff;
+        }
+        .ai {
+            align-self: flex-start;
+            background: #252526;
+            color: #e0e0e0;
+        }
+        .time {
+            display: block;
+            font-size: 10px;
+            color: #888;
+            margin-top: 5px;
+            text-align: right;
+        }
+        /* 打字指示器 */
+        .typing-indicator {
+            align-self: flex-start;
+            color: #aaa;
+            font-size: 13px;
+            padding: 4px 10px;
+            display: none;
+        }
+        /* 底部输入区 */
+        .input-area {
+            display: flex;
+            gap: 10px;
+            padding: 15px;
+            background: #1e1e1e;
+            border-top: 1px solid #333;
+        }
+        input {
+            flex: 1;
+            padding: 10px 15px;
+            border-radius: 20px;
+            border: 1px solid #444;
+            background: #121212;
+            color: #fff;
+            outline: none;
+        }
+        input:focus { border-color: #0078d7; }
+        button {
+            padding: 10px 24px;
+            border-radius: 20px;
+            border: none;
+            background: #0078d7;
+            color: white;
+            cursor: pointer;
+            font-weight: bold;
+        }
+        button:hover { background: #005a9e; }
+    </style>
+</head>
+<body>
+
+    <!-- 多会话标签页 -->
+    <div class="tabs" id="tabs">
+        <div class="tab active" onclick="switchSession(0)">会话 1</div>
+        <div class="tab" onclick="switchSession(1)">会话 2</div>
+        <button class="new-tab-btn" onclick="addNewSession()">+ 新会话</button>
+    </div>
+
+    <!-- 聊天窗口 -->
+    <div class="chat-box" id="chatBox"></div>
+    <div class="typing-indicator" id="typingIndicator">AI 正在输入...</div>
+
+    <!-- 输入区 -->
+    <div class="input-area">
+        <input id="input" placeholder="输入消息，AI回复时可直接发送以插话打断..." />
+        <button onclick="sendMessage()">发送</button>
+    </div>
+
+    <script>
+        const ws = new WebSocket('ws://localhost:3000');
+        const chatBox = document.getElementById('chatBox');
+        const input = document.getElementById('input');
+        const typingIndicator = document.getElementById('typingIndicator');
+
+        let currentAIDiv = null; // 当前正在流式接收的AI消息DOM
+        let sessions = [[], []]; // 简化多会话数据
+        let currentSession = 0;
+
+        ws.onopen = () => {
+            console.log('WebSocket 已连接');
+        };
+
+        ws.onmessage = (event) => {
+            const data = JSON.parse(event.data);
+
+            if (data.type === 'typing_start') {
+                typingIndicator.style.display = 'block';
+                currentAIDiv = null;
+            } else if (data.type === 'chunk') {
+                if (!currentAIDiv) {
+                    currentAIDiv = createMessageDiv('ai', '');
+                }
+                currentAIDiv.innerText += data.content;
+                chatBox.scrollTop = chatBox.scrollHeight;
+            } else if (data.type === 'interrupted') {
+                console.log('AI回复被打断，断点内容:', data.breakpoint);
+                typingIndicator.style.display = 'none';
+                currentAIDiv = null;
+            } else if (data.type === 'typing_end') {
+                typingIndicator.style.display = 'none';
+                currentAIDiv = null;
+            }
+        };
+
+        function createMessageDiv(role, text) {
+            const wrapper = document.createElement('div');
+            wrapper.className = `message ${role}`;
+            
+            const textSpan = document.createElement('span');
+            textSpan.innerText = text;
+            wrapper.appendChild(textSpan);
+
+            const timeSpan = document.createElement('span');
+            timeSpan.className = 'time';
+            timeSpan.innerText = new Date().toLocaleTimeString();
+            wrapper.appendChild(timeSpan);
+
+            chatBox.appendChild(wrapper);
+            chatBox.scrollTop = chatBox.scrollHeight;
+            return textSpan;
+        }
+
+        function sendMessage() {
+            const text = input.value.trim();
+            if (!text) return;
+
+            createMessageDiv('user', text);
+            ws.send(JSON.stringify({ type: 'user_message', text }));
+            input.value = '';
+            // 如果AI正在输出，打断后新的AI回复会重新创建div
+            currentAIDiv = null;
+        }
+
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') sendMessage();
+        });
+
+        function switchSession(index) {
+            currentSession = index;
+            chatBox.innerHTML = '';
+            currentAIDiv = null;
+            // 简单演示：切换会话时重置显示
+            document.querySelectorAll('.tab').forEach((t, i) => {
+                t.classList.toggle('active', i === index);
+            });
+            createMessageDiv('ai', `已切换到会话 ${index + 1}，开始新的对话吧。`);
+        }
+
+        function addNewSession() {
+            alert('多标签页切换逻辑已预留，可继续扩展多个WebSocket会话实例。');
+        }
+    </script>
+</body>
+</html>
